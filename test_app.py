@@ -87,9 +87,59 @@ class FileOrganizerTests(unittest.TestCase):
                 report = archive.read("Organizer report.txt").decode()
                 self.assertIn("Sensitive files skipped: 1", report)
                 self.assertIn("Incomplete downloads skipped: 1", report)
+                self.assertIn("Duplicate files (identical contents):", report)
+                self.assertIn("Duplicates are reported, not removed.", report)
         finally:
             response.close()
         self.assertEqual(list(Path(self.temp_root.name).iterdir()), [])
+
+    def test_reports_duplicate_files_and_identical_folder_trees_without_removing(self):
+        response = self.upload(
+            [
+                ("TripA/photos/same.jpg", b"identical photo"),
+                ("TripB/photos/same.jpg", b"identical photo"),
+                ("extra-copy.jpg", b"identical photo"),
+                ("TripA/notes.txt", b"Trip A"),
+                ("TripB/notes.txt", b"Trip B"),
+            ]
+        )
+        try:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                names = archive.namelist()
+                self.assertEqual(
+                    sum(name.startswith("Photos/") for name in names),
+                    3,
+                )
+                self.assertEqual(
+                    sum(name.startswith("Documents/") for name in names),
+                    2,
+                )
+                report = archive.read("Organizer report.txt").decode()
+                self.assertIn("TripA/photos/same.jpg", report)
+                self.assertIn("TripB/photos/same.jpg", report)
+                self.assertIn("extra-copy.jpg", report)
+                self.assertIn("TripA/photos", report)
+                self.assertIn("TripB/photos", report)
+                self.assertNotIn("TripA\n  TripB", report)
+        finally:
+            response.close()
+
+    def test_folders_with_different_file_contents_are_not_duplicates(self):
+        response = self.upload(
+            [
+                ("TripA/notes.txt", b"Trip A"),
+                ("TripB/notes.txt", b"Trip B"),
+            ]
+        )
+        try:
+            with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+                report = archive.read("Organizer report.txt").decode()
+                self.assertIn(
+                    "Duplicate folders (same relative paths and file contents):\nNone found.",
+                    report.replace("\r\n", "\n"),
+                )
+        finally:
+            response.close()
 
     def test_archive_names_cannot_escape_category_directories(self):
         response = self.upload([("../../outside.txt", b"safe")])

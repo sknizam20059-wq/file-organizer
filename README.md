@@ -14,7 +14,7 @@ The organizer uses PowerShell included with Windows. No third-party modules are 
 
 ## Run the web app with Docker
 
-The web app accepts multiple files or a folder and returns a ZIP grouped by file type. It does not keep an organized archive for later access. Uploaded files are held in a per-request temporary directory and removed after the archive is created; the download is then served from memory. The default total upload limit is 25 MB. Files with credential-like names/extensions and incomplete-download extensions are excluded.
+The web app accepts multiple files or a folder and returns a ZIP grouped by file type. Its report identifies byte-identical files and duplicate uploaded folders (matching relative file paths and contents); duplicates are reported, not deleted. It does not keep an organized archive for later access. Uploaded files are held in a per-request temporary directory and removed after the archive is created; the download is then served from memory. The default total upload limit is 25 MB. Files with credential-like names/extensions and incomplete-download extensions are excluded.
 
 From PowerShell, set an app password of at least 16 characters and generate a random session secret, then start the app:
 

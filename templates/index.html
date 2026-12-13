@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>File Organizer</h1>
-<p>Upload files, and get them grouped into folders by file type in a downloadable ZIP.</p>
+<p>Upload files, get them grouped by file type, and receive a report of exact duplicate files and folders in a downloadable ZIP.</p>
 <form action="{{ url_for('organize') }}" method="post" enctype="multipart/form-data">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <label for="files">Choose multiple files</label>
@@ -14,7 +14,7 @@
 </form>
 <div class="notice">
   Files are held temporarily while the ZIP is created and are deleted after the download response closes.
-  Files that look like credentials and incomplete downloads are excluded. The upload limit is 25 MB.
+  Files that look like credentials and incomplete downloads are excluded. Duplicate files and folders are reported but kept. The upload limit is 25 MB.
 </div>
 <div class="actions">
   <span></span>

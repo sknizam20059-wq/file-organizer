@@ -1,8 +1,11 @@
+import hashlib
 import io
 import hmac
+import json
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import zipfile
 from collections import Counter
@@ -88,6 +91,59 @@ def get_unique_name(filename, reserved):
     return name
 
 
+def get_safe_upload_path(filename):
+    normalized = (filename or "").replace("\\", "/").lstrip("/")
+    parts = [
+        secure_filename(part)
+        for part in normalized.split("/")
+        if part not in {"", ".", ".."}
+    ]
+    return Path(*parts) if parts and parts[-1] else None
+
+
+def hash_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def find_duplicates(files):
+    files_by_hash = {}
+    folder_contents = {}
+
+    for file_info in files:
+        relative_path = file_info["relative_path"]
+        digest = file_info["sha256"]
+        files_by_hash.setdefault(digest, []).append(relative_path.as_posix())
+
+        parts = relative_path.parts
+        for depth in range(1, len(parts)):
+            folder_path = Path(*parts[:depth]).as_posix()
+            path_inside_folder = Path(*parts[depth:]).as_posix()
+            folder_contents.setdefault(folder_path, []).append(
+                (path_inside_folder, digest)
+            )
+
+    duplicate_files = [
+        paths for paths in files_by_hash.values() if len(paths) > 1
+    ]
+    duplicate_folders = {}
+    for folder_path, contents in folder_contents.items():
+        signature = json.dumps(sorted(contents), separators=(",", ":"))
+        duplicate_folders.setdefault(signature, []).append(folder_path)
+
+    return (
+        duplicate_files,
+        [
+            paths
+            for paths in duplicate_folders.values()
+            if len(paths) > 1
+        ],
+    )
+
+
 def create_app(test_config=None):
     app = Flask(__name__)
     app.config.from_mapping(
@@ -170,16 +226,20 @@ def create_app(test_config=None):
         )
         try:
             root = Path(temp_dir.name)
+            uploads_dir = root / "uploads"
+            uploads_dir.mkdir()
             organized_dir = root / "files"
             organized_dir.mkdir()
             counts = Counter()
             reserved = {}
+            uploaded_files = []
 
             for upload in uploads:
-                original_name = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
-                if not original_name or original_name in {".", ".."}:
+                relative_path = get_safe_upload_path(upload.filename)
+                if relative_path is None:
                     counts["Invalid names skipped"] += 1
                     continue
+                original_name = relative_path.name
                 if Path(original_name).suffix.lower() in INCOMPLETE_EXTENSIONS:
                     counts["Incomplete downloads skipped"] += 1
                     continue
@@ -187,6 +247,21 @@ def create_app(test_config=None):
                     counts["Sensitive files skipped"] += 1
                     continue
 
+                source_path = uploads_dir / relative_path
+                source_path.parent.mkdir(parents=True, exist_ok=True)
+                upload.save(source_path)
+                uploaded_files.append(
+                    {
+                        "relative_path": relative_path,
+                        "source_path": source_path,
+                        "sha256": hash_file(source_path),
+                        "filename": original_name,
+                    }
+                )
+
+            duplicate_files, duplicate_folders = find_duplicates(uploaded_files)
+            for file_info in uploaded_files:
+                original_name = file_info["filename"]
                 category = get_category(original_name)
                 category_dir = organized_dir / category
                 category_dir.mkdir(exist_ok=True)
@@ -195,7 +270,8 @@ def create_app(test_config=None):
                     safe_name = "uploaded-file" + Path(original_name).suffix
                 category_reserved = reserved.setdefault(category, set())
                 zip_name = get_unique_name(safe_name, category_reserved)
-                upload.save(category_dir / zip_name)
+                category_file = category_dir / zip_name
+                shutil.copyfile(file_info["source_path"], category_file)
                 counts[category] += 1
 
             report_lines = ["File Organizer report", ""]
@@ -212,6 +288,26 @@ def create_app(test_config=None):
             for category in sorted(CATEGORY_NAMES):
                 if counts[category]:
                     report_lines.append(f"{category}: {counts[category]}")
+            report_lines.extend(["", "Duplicate files (identical contents):"])
+            if duplicate_files:
+                for group_number, paths in enumerate(duplicate_files, start=1):
+                    report_lines.append(f"Group {group_number}:")
+                    report_lines.extend(f"  {path}" for path in sorted(paths))
+            else:
+                report_lines.append("None found.")
+            report_lines.extend(
+                [
+                    "",
+                    "Duplicate folders (same relative paths and file contents):",
+                ]
+            )
+            if duplicate_folders:
+                for group_number, paths in enumerate(duplicate_folders, start=1):
+                    report_lines.append(f"Group {group_number}:")
+                    report_lines.extend(f"  {path}" for path in sorted(paths))
+            else:
+                report_lines.append("None found.")
+            report_lines.extend(["", "Duplicates are reported, not removed."])
             (root / "Organizer report.txt").write_text(
                 "\n".join(report_lines) + "\n",
                 encoding="utf-8",
