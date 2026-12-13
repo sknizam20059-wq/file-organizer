@@ -1,9 +1,11 @@
 import io
 import os
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("SECRET_KEY", "test-module-secret-key-for-tests-only")
 os.environ.setdefault("APP_PASSWORD", "test-module-password")
@@ -14,6 +16,7 @@ from app import create_app, get_category, is_sensitive
 class FileOrganizerTests(unittest.TestCase):
     def setUp(self):
         self.temp_root = tempfile.TemporaryDirectory()
+        self.scan_root = tempfile.TemporaryDirectory()
         self.app = create_app(
             {
                 "TESTING": True,
@@ -22,12 +25,14 @@ class FileOrganizerTests(unittest.TestCase):
                 "SESSION_COOKIE_SECURE": False,
                 "MAX_CONTENT_LENGTH": 1024 * 1024,
                 "TEMP_DIR": self.temp_root.name,
+                "SCAN_ROOTS": {"TEST:": self.scan_root.name},
             }
         )
         self.client = self.app.test_client()
 
     def tearDown(self):
         self.temp_root.cleanup()
+        self.scan_root.cleanup()
 
     def sign_in(self):
         page = self.client.get("/login")
@@ -165,6 +170,70 @@ class FileOrganizerTests(unittest.TestCase):
     def test_rejects_oversized_upload(self):
         response = self.upload([("large.txt", b"x" * (1024 * 1024))])
         self.assertEqual(response.status_code, 413)
+
+    def test_drive_scan_reports_duplicate_files_and_folders_read_only(self):
+        root = Path(self.scan_root.name)
+        (root / "SetA" / "nested").mkdir(parents=True)
+        (root / "SetB" / "nested").mkdir(parents=True)
+        (root / "SetA" / "nested" / "same.txt").write_bytes(b"identical")
+        (root / "SetB" / "nested" / "same.txt").write_bytes(b"identical")
+        (root / "unique.bin").write_bytes(b"unique")
+
+        self.sign_in()
+        with self.client.session_transaction() as browser_session:
+            token = browser_session["_csrf_token"]
+        response = self.client.post(
+            "/drive-scan",
+            data={"_csrf_token": token, "drive": "TEST:"},
+        )
+        self.assertEqual(response.status_code, 202)
+        job_id = response.json["job_id"]
+
+        for _ in range(100):
+            status = self.client.get(f"/drive-scan/{job_id}")
+            if status.json["state"] != "running":
+                break
+            time.sleep(0.01)
+
+        self.assertEqual(status.json["state"], "completed")
+        self.assertEqual(status.json["files_scanned"], 3)
+        self.assertEqual(status.json["duplicate_file_groups"], 1)
+        self.assertGreaterEqual(status.json["duplicate_folders"], 4)
+        report = self.client.get(f"/drive-scan/{job_id}/report")
+        self.assertEqual(report.status_code, 200)
+        report_text = report.data.decode()
+        self.assertIn("SetA/nested/same.txt", report_text)
+        self.assertIn("SetB/nested/same.txt", report_text)
+        self.assertIn("The scan was read-only.", report_text)
+        self.assertEqual((root / "SetA" / "nested" / "same.txt").read_bytes(), b"identical")
+        report.close()
+        self.assertFalse(
+            any(
+                path.name.startswith("file-organizer-scan-")
+                for path in Path(self.temp_root.name).iterdir()
+            )
+        )
+
+    def test_drive_scan_requires_a_configured_drive(self):
+        self.sign_in()
+        with self.client.session_transaction() as browser_session:
+            token = browser_session["_csrf_token"]
+        response = self.client.post(
+            "/drive-scan",
+            data={"_csrf_token": token, "drive": "Z:"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_unlimited_upload_configuration_disables_request_limit(self):
+        with patch.dict(os.environ, {"MAX_UPLOAD_BYTES": "0"}):
+            app = create_app(
+                {
+                    "TESTING": True,
+                    "SECRET_KEY": "test-secret-key-for-unit-tests-32-bytes",
+                    "APP_PASSWORD": "test-password-for-unit-tests",
+                }
+            )
+        self.assertIsNone(app.config["MAX_CONTENT_LENGTH"])
 
 
 if __name__ == "__main__":

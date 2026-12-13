@@ -2,6 +2,30 @@
 {% block content %}
 <h1>File Organizer</h1>
 <p>Upload files, get them grouped by file type, and receive a report of exact duplicate files and folders in a downloadable ZIP.</p>
+{% if scan_drives %}
+<section class="notice">
+  <h2>Scan a local drive</h2>
+  <p>This scans the selected drive in read-only mode. It hashes file contents to find duplicates and can take a long time. Windows-protected paths may be skipped and reported.</p>
+  <form id="drive-scan-form" action="{{ url_for('start_drive_scan') }}" method="post">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <label for="drive">Drive to scan</label>
+    <select id="drive" name="drive">
+      {% for drive in scan_drives %}
+      <option value="{{ drive }}" {% if loop.first %}selected{% endif %}>{{ drive }}</option>
+      {% endfor %}
+    </select>
+    <div class="actions">
+      <button id="scan-button" type="submit">Scan drive for duplicates</button>
+    </div>
+  </form>
+  <p id="scan-status" role="status" aria-live="polite"></p>
+  <a id="scan-report" hidden>Download duplicate report</a>
+</section>
+{% else %}
+<div class="notice">
+  No local drives are mounted for scanning. Start the Windows Docker Compose setup to enable local-drive scans.
+</div>
+{% endif %}
 <form action="{{ url_for('organize') }}" method="post" enctype="multipart/form-data">
   <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
   <label for="files">Choose multiple files</label>
@@ -14,7 +38,8 @@
 </form>
 <div class="notice">
   Files are held temporarily while the ZIP is created and are deleted after the download response closes.
-  Files that look like credentials and incomplete downloads are excluded. Duplicate files and folders are reported but kept. The upload limit is 25 MB.
+  Files that look like credentials and incomplete downloads are excluded. Duplicate files and folders are reported but kept.
+  {% if upload_limit %}The upload limit is {{ (upload_limit / 1048576)|round(1) }} MiB.{% else %}There is no upload size limit in this local Docker setup; very large uploads can use substantial disk and memory.{% endif %}
 </div>
 <div class="actions">
   <span></span>
@@ -23,4 +48,56 @@
     <button type="submit">Sign out</button>
   </form>
 </div>
+{% if scan_drives %}
+<script>
+  const form = document.getElementById("drive-scan-form");
+  const button = document.getElementById("scan-button");
+  const status = document.getElementById("scan-status");
+  const report = document.getElementById("scan-report");
+  const formatBytes = (value) => {
+    if (value < 1024) return `${value} B`;
+    const units = ["KiB", "MiB", "GiB", "TiB"];
+    let amount = value / 1024;
+    let unit = 0;
+    while (amount >= 1024 && unit < units.length - 1) {
+      amount /= 1024;
+      unit += 1;
+    }
+    return `${amount.toFixed(1)} ${units[unit]}`;
+  };
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    report.hidden = true;
+    status.textContent = "Starting read-only scan...";
+    try {
+      const start = await fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+      });
+      const started = await start.json();
+      if (!start.ok) throw new Error(started.error || "Could not start the scan.");
+      const jobUrl = `/drive-scan/${started.job_id}`;
+      while (true) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const response = await fetch(jobUrl);
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.error || "Could not read scan status.");
+        status.textContent = `Scanned ${job.files_scanned} files (${formatBytes(job.bytes_scanned)}).`;
+        if (job.state === "failed") throw new Error(job.error || "The scan failed.");
+        if (job.state === "completed") {
+          status.textContent += ` Found ${job.duplicate_file_groups} duplicate file groups and ${job.duplicate_folders} duplicate folders. Read errors: ${job.read_errors}. Nothing was changed.`;
+          report.href = `${jobUrl}/report`;
+          report.hidden = false;
+          break;
+        }
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+</script>
+{% endif %}
 {% endblock %}

@@ -14,7 +14,11 @@ The organizer uses PowerShell included with Windows. No third-party modules are 
 
 ## Run the web app with Docker
 
-The web app accepts multiple files or a folder and returns a ZIP grouped by file type. Its report identifies byte-identical files and duplicate uploaded folders (matching relative file paths and contents); duplicates are reported, not deleted. It does not keep an organized archive for later access. Uploaded files are held in a per-request temporary directory and removed after the archive is created; the download is then served from memory. The default total upload limit is 25 MB. Files with credential-like names/extensions and incomplete-download extensions are excluded.
+The web app accepts multiple files or a folder and returns a ZIP grouped by file type. Its report identifies byte-identical files and duplicate uploaded folders (matching relative file paths and contents); duplicates are reported, not deleted. It does not keep an organized archive for later access. Uploaded files are held in a per-request temporary directory and removed after the archive is created; the download is then served from memory. The hosted app defaults to a 25 MiB upload cap; local Compose disables that cap. Files with credential-like names/extensions and incomplete-download extensions are excluded.
+
+On Windows, the local Compose setup also mounts `C:\` and `D:\` read-only and lets you select a drive for a full local duplicate scan. The default selection is `C:`. The scan hashes file contents, reports duplicate files and matching folder trees, and never modifies the drive. The report notes read errors for protected or unreadable paths. Scanning a large drive can take a long time and temporarily uses disk space for a local hash index and report.
+
+For local Docker only, Compose disables the upload size cap. Large file uploads and ZIP creation can consume substantial disk space and memory; use the drive scan instead of uploading an entire drive. The Docker app can read files on mounted drives, so it only mounts `C:\` and `D:\` read-only and binds the web port to `127.0.0.1`.
 
 From PowerShell, set an app password of at least 16 characters and generate a random session secret, then start the app:
 
@@ -26,7 +30,7 @@ docker compose up --build
 
 Open [http://localhost:8080](http://localhost:8080) and sign in with the password you chose. For local HTTP, Compose disables secure-only cookies. Keep the session secret private, and do not upload files you are not comfortable sending to the server.
 
-To change the upload limit, set `MAX_UPLOAD_BYTES` before starting Compose. The default is `26214400` bytes (25 MiB).
+For other deployments, `MAX_UPLOAD_BYTES` controls the upload cap; it defaults to `26214400` bytes (25 MiB), and `0` disables it.
 
 ## Host it online
 
