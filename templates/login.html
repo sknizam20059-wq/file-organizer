@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Sign in - File Organizer{% endblock %}
+{% block content %}
+<h1>File Organizer</h1>
+<p>Enter the app password to continue.</p>
+<form action="{{ url_for('login') }}" method="post">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <label for="password">App password</label>
+  <input id="password" type="password" name="password" autocomplete="current-password" required autofocus>
+  <div class="actions">
+    <button type="submit">Sign in</button>
+  </div>
+</form>
+{% endblock %}

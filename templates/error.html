@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Upload error - File Organizer{% endblock %}
+{% block content %}
+<h1>Upload too large</h1>
+<p>{{ message }}</p>
+<a href="{{ url_for('index') }}">Return to the organizer</a>
+{% endblock %}

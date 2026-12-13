@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>File Organizer</h1>
+<p>Upload files, and get them grouped into folders by file type in a downloadable ZIP.</p>
+<form action="{{ url_for('organize') }}" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+  <label for="files">Choose multiple files</label>
+  <input id="files" type="file" name="files" multiple>
+  <label for="folder">Or choose a folder</label>
+  <input id="folder" type="file" name="files" webkitdirectory directory multiple>
+  <div class="actions">
+    <button type="submit">Organize and download ZIP</button>
+  </div>
+</form>
+<div class="notice">
+  Files are held temporarily while the ZIP is created and are deleted after the download response closes.
+  Files that look like credentials and incomplete downloads are excluded. The upload limit is 25 MB.
+</div>
+<div class="actions">
+  <span></span>
+  <form class="logout" action="{{ url_for('logout') }}" method="post">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Sign out</button>
+  </form>
+</div>
+{% endblock %}

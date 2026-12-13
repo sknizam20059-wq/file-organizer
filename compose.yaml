@@ -1,0 +1,9 @@
+services:
+  file-organizer:
+    build: .
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD before starting}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY before starting}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
